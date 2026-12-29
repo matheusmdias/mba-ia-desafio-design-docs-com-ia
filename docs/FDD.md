@@ -52,7 +52,7 @@ O que o código atual já determina sobre este fluxo:
 
 ### 4.3 Retry com backoff exponencial
 
-Leitura adotada da decisão "5 tentativas, backoff 1m/5m/30m/2h/12h" (`[09:17] Larissa`): são **5 retentativas depois da entrega inicial**, uma para cada intervalo, ou seja, no máximo 6 envios. É a única leitura em que os cinco intervalos são usados e em que a soma (1 + 5 + 30 + 120 + 720 min = 14h36min) bate com o "quase 15 horas entre primeira falha e última tentativa" (`[09:17] Diego`). O "retentaria três vezes em 30 minutos" (`[09:16] Diego`) confirma que, ali, "tentativa" quer dizer retentativa.
+Leitura adotada da decisão "5 tentativas, backoff 1m/5m/30m/2h/12h" (`[09:17] Larissa`): são **5 retentativas depois da entrega inicial**, uma para cada intervalo, ou seja, no máximo 6 envios. É a única leitura em que os cinco intervalos são usados e em que a soma (1 + 5 + 30 + 120 + 720 min = 14h36min) bate com o "quase 15 horas entre primeira falha e última tentativa" (`[09:17] Diego`). O "retentaria três vezes em 30 minutos" (`[09:16] Diego`) confirma que, ali, "tentativa" quer dizer retentativa, e o resumo final (`[09:48] Larissa`: "total 5 tentativas") usa a mesma contagem: as 5 retentativas, depois das quais o evento vai para a DLQ.
 
 | Envio | Quando acontece | Se falhar |
 | --- | --- | --- |
@@ -86,6 +86,7 @@ Notas de modelagem:
 - **`orderId` sem FK.** `Order` usa `onDelete: Cascade` para itens e histórico, e `OrderService.delete` permite apagar pedidos `CANCELLED`. Uma FK em cascata apagaria da outbox a notificação de cancelamento ainda não entregue; como o payload já é snapshot ([ADR-008](./adrs/ADR-008-snapshot-do-payload-na-insercao-do-evento.md)), a outbox não precisa dela.
 - **FKs para `webhook_endpoints` com `onDelete: Cascade`.** Com a ação padrão (restrict), um `DELETE /webhooks/:id` de endpoint com histórico violaria a FK (Prisma `P2003`), que o `error.middleware.ts` não trata e viraria `500`. O custo da cascata é perder os eventos pendentes e o histórico do endpoint removido — proposta a confirmar na revisão do design com Bruno e Diego (`[09:50] Larissa`). Desativar (`active = false`) só impede eventos novos (filtro da 4.1); o que já está na fila segue o fluxo normal.
 - `Customer` ganha a relação inversa `webhookEndpoints WebhookEndpoint[]`, exigida pelo Prisma.
+- `User` ganha a relação inversa `replayedDeadLetters WebhookDeadLetter[]`, do FK `replayedById`, também exigida pelo Prisma.
 
 ## 5. Contratos Públicos
 
@@ -127,16 +128,16 @@ Status codes: `201`; `400 WEBHOOK_INVALID_URL` (URL não é `https://`); `400 VA
 
 Validação: o schema do corpo em `webhook.schemas.ts` **(novo)** segue `src/modules/orders/order.schemas.ts` — `customerId: z.string().uuid()`, `statuses: z.array(z.nativeEnum(OrderStatus)).min(1)`, `url: z.string().url()`. A regra "só https" é um schema Zod do módulo (`[09:23] Sofia`), mas aplicado pelo service, que lança `WebhookInvalidUrlError`: o `validate()` converte qualquer `ZodError` em `ValidationError`, de código fixo `VALIDATION_ERROR`, então, se a regra ficasse no schema do corpo, o código do módulo nunca chegaria ao cliente. O service também confere se o customer existe antes do insert, pela razão da nota de FK da seção 4.5 (`P2003` viraria `500`).
 
-### 5.2 `GET /api/v1/webhooks?customerId=...` — listar endpoints de um customer
+### 5.2 `GET /api/v1/webhooks/customers/:customerId` — listar endpoints de um customer
 
 Request:
 
 ```http
-GET /api/v1/webhooks?customerId=8f14e45f-ceea-4b76-95a5-2fbcfa9d4c3f&page=1&pageSize=20
+GET /api/v1/webhooks/customers/8f14e45f-ceea-4b76-95a5-2fbcfa9d4c3f?page=1&pageSize=20
 Authorization: Bearer <jwt>
 ```
 
-O `customerId` vai na query, como no filtro de `GET /orders?customerId=` (`listOrdersQuerySchema`, em `src/modules/orders/order.schemas.ts`); `page`/`pageSize` seguem o mesmo padrão.
+O `customerId` vai no path, como decidido em `[09:32] Larissa` ("no body ou no path", nunca do JWT); um `GET` não leva corpo. `page`/`pageSize` vão na query, no mesmo padrão de paginação de `GET /orders` (`listOrdersQuerySchema`, em `src/modules/orders/order.schemas.ts`).
 
 Response `200 OK` (paginação de `paginated`, em `src/shared/http/response.ts`, a mesma de `orders`, `products` e `customers`):
 
@@ -156,7 +157,7 @@ Response `200 OK` (paginação de `paginated`, em `src/shared/http/response.ts`,
 }
 ```
 
-Status codes: `200`; `400 VALIDATION_ERROR` (`customerId` ausente ou não-UUID); `401 UNAUTHORIZED`.
+Status codes: `200`; `400 VALIDATION_ERROR` (`customerId` do path não-UUID ou `page`/`pageSize` inválidos); `401 UNAUTHORIZED`.
 
 ### 5.3 `PATCH /api/v1/webhooks/:id` — editar endpoint
 
@@ -380,7 +381,7 @@ A reunião decidiu não introduzir ferramenta nova (`[09:29] Bruno`), e o projet
 - **`src/config/database.ts`** — o worker importa o `prisma` exportado por este arquivo. Como a instância é criada quando o módulo é carregado, num processo Node separado ela já é uma instância nova, com conexões próprias: é o "PrismaClient separado, mesma DATABASE_URL" de `[09:30] Bruno`. Chamar `createPrismaClient()` à parte não é necessário e criaria um segundo client no mesmo processo.
 - **`src/shared/logger/index.ts`** — worker e módulo usam o `logger` já configurado; `redactPaths` ganha as chaves de secret do webhook (seção 8, `[09:29] Bruno`).
 - **`src/shared/http/response.ts`** — `paginated`/`PaginatedResponse` na listagem de webhooks (5.2).
-- **`prisma/schema.prisma`** — recebe os 4 models da seção 4.5 nas convenções atuais (`@id @default(uuid()) @db.Char(36)`, `@@index`, `@@map` em snake_case — `[09:51] Larissa`), além da relação inversa em `Customer`.
+- **`prisma/schema.prisma`** — recebe os 4 models da seção 4.5 nas convenções atuais (`@id @default(uuid()) @db.Char(36)`, `@@index`, `@@map` em snake_case — `[09:51] Larissa`), além das relações inversas em `Customer` e `User`.
 - **`package.json`** — novo script `worker`, análogo a `dev`/`start`, para o `npm run worker` de `[09:11] Larissa`: `tsx --env-file=.env` apontando para o novo `worker.ts` em desenvolvimento e `node --env-file=.env` apontando para o `worker.js` compilado depois do `build` (o `tsconfig.build.json` já compila todo `src/**/*.ts` para `dist/`).
 - **`tests/setup.ts` e `tests/helpers/factories.ts`** — os testes de integração atuais limpam as tabelas no `beforeEach`, em ordem de FK; as tabelas `webhook_*` precisam entrar nessa limpeza antes de `customers`, e as factories existentes (`createTestUser({ role: 'ADMIN' })`, `createTestCustomer`) servem aos testes do módulo. Este pacote é só documental e não altera `tests/`: isso fica para a implementação.
 

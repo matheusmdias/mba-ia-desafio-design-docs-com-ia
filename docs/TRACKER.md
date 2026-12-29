@@ -137,8 +137,8 @@ Mapeia cada item registrado no [PRD](./PRD.md), no [RFC](./RFC.md), no [FDD](./F
 | FDD-CONTRATO-01 | docs/FDD.md | Contrato | Rotas sob /api/v1, com authenticate e o formato de erro do middleware de erro | CODIGO | src/app.ts |
 | FDD-CONTRATO-02 | docs/FDD.md | Contrato | POST /api/v1/webhooks com url e statuses; secret devolvida na criação | TRANSCRICAO | [09:31] Marcos |
 | FDD-CONTRATO-03 | docs/FDD.md | Restrição | customerId vem no corpo ou na URL, nunca do JWT | TRANSCRICAO | [09:32] Larissa |
-| FDD-CONTRATO-04 | docs/FDD.md | Contrato | GET /api/v1/webhooks lista os webhooks de um customer | TRANSCRICAO | [09:33] Bruno |
-| FDD-CONTRATO-05 | docs/FDD.md | Contrato | customerId na query, como o filtro de GET /orders (listOrdersQuerySchema) | CODIGO | src/modules/orders/order.schemas.ts |
+| FDD-CONTRATO-04 | docs/FDD.md | Contrato | GET /api/v1/webhooks/customers/:customerId lista os webhooks de um customer | TRANSCRICAO | [09:33] Bruno |
+| FDD-CONTRATO-05 | docs/FDD.md | Contrato | page/pageSize na query, no padrão de paginação de GET /orders (listOrdersQuerySchema) | CODIGO | src/modules/orders/order.schemas.ts |
 | FDD-CONTRATO-06 | docs/FDD.md | Contrato | PATCH /api/v1/webhooks/:id edita url, statuses e active | TRANSCRICAO | [09:33] Bruno |
 | FDD-CONTRATO-07 | docs/FDD.md | Contrato | DELETE /api/v1/webhooks/:id remove o endpoint | TRANSCRICAO | [09:33] Bruno |
 | FDD-CONTRATO-08 | docs/FDD.md | Contrato | POST /:id/rotate-secret: nova secret e anterior válida por 24 h (dupla assinatura) | TRANSCRICAO | [09:21] Sofia |
